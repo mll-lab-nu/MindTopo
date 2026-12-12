@@ -54,3 +54,24 @@ def test_static_question_jsonl_is_valid_and_references_images():
             for line in fh:
                 if line.strip():
                     json.loads(line)
+
+
+def test_excluded_point_counts_as_wrong_and_json_parsed(tmp_path):
+    from lmms_eval_tasks._common import make_hooks
+
+    hooks = make_hooks(tmp_path)
+    question = {
+        "gt_answer": ["A", "C"],
+        "legal_values_spec": "NAME_LIST:A,C,D,E",
+    }
+    score = hooks["process_results"](question, ['{"answer":["B","C"]}'])
+    item = score["topobench_exact_match"]
+    assert item["correct"] is False
+    assert item["invalid_response"] is False
+    assert item["answer_value_valid"] is False
+    assert item["parse_error"] == "illegal_json_answer"
+    assert json.loads(item["predicted"]) == ["B", "C"]
+
+    empty = hooks["process_results"](question, [""])["topobench_exact_match"]
+    assert empty["invalid_response"] is True
+    assert hooks["aggregate_json_parse_rate"]([item, empty]) == 50.0
