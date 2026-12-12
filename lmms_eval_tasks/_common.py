@@ -117,6 +117,7 @@ def make_hooks(env_data_root: Path | str) -> dict[str, Callable[..., Any]]:
             "category": doc.get("category", ""),
             "correct": bool(correct),
             "invalid_response": parsed.invalid_response,
+            "answer_value_valid": parsed.semantic_valid,
             "answer_format_hit": parsed.format_valid,
             "parse_method": parsed.method,
             "parse_error": parsed.error,
@@ -156,7 +157,7 @@ def make_hooks(env_data_root: Path | str) -> dict[str, Callable[..., Any]]:
         parsed = sum(
             1
             for result in results
-            if result.get("parse_method") == "json" and not result.get("invalid_response")
+            if result.get("parse_method") == "json"
         )
         return round(parsed / len(results) * 100, 2)
 
