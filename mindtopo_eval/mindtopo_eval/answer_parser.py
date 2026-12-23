@@ -8,6 +8,7 @@ the interleaved runner share exactly the same behavior.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import re
 from typing import Any
 
@@ -34,9 +35,11 @@ class ParseResult:
     format_valid: bool = False
     error: str | None = None
 
+    extracted_illegal_value: bool = False
+
     @property
     def invalid_response(self) -> bool:
-        return not self.semantic_valid
+        return not (self.semantic_valid or self.extracted_illegal_value)
 
 
 _ANSWER_PHRASES = (
@@ -106,7 +109,9 @@ def parse_answer_result(raw: Any, contract: AnswerContract) -> ParseResult:
         )
         if normalized is None:
             return ParseResult(
+                answer=json.dumps(value, ensure_ascii=False),
                 method="json",
+                extracted_illegal_value=True,
                 format_valid=format_valid,
                 error="illegal_json_answer",
             )
@@ -122,10 +127,7 @@ def parse_answer_result(raw: Any, contract: AnswerContract) -> ParseResult:
         _, candidate = candidates[-1]
         normalized = _normalize_phrase(candidate, contract)
         if normalized is None:
-            return ParseResult(
-                method="phrase",
-                error="illegal_explicit_answer",
-            )
+            return _unresolved_candidate(candidate, "phrase")
         return ParseResult(
             answer=normalized,
             method="phrase",
@@ -145,12 +147,10 @@ def parse_answer_result(raw: Any, contract: AnswerContract) -> ParseResult:
     conclusions = list(_CONCLUSION_RE.finditer(_flatten(text)[-5000:]))
     if conclusions:
         match = conclusions[-1]
-        normalized = _normalize_phrase(_trim_segment(match.group(1)), contract)
+        candidate = _trim_segment(match.group(1))
+        normalized = _normalize_phrase(candidate, contract)
         if normalized is None:
-            return ParseResult(
-                method="tail",
-                error="illegal_explicit_answer",
-            )
+            return _unresolved_candidate(candidate, "tail")
         return ParseResult(
             answer=normalized,
             method="tail",
@@ -158,7 +158,28 @@ def parse_answer_result(raw: Any, contract: AnswerContract) -> ParseResult:
             format_valid=False,
         )
 
+    bare = text.strip().rstrip(".!?").strip()
+    if _is_answer_literal(bare):
+        return _unresolved_candidate(bare, "scan")
     return ParseResult(error="no_legal_answer")
+
+
+def _is_answer_literal(text: str) -> bool:
+    """Recognize a standalone value even if the task disallows it."""
+    try:
+        value = json.loads(text)
+        return value is not None and not isinstance(value, dict)
+    except (ValueError, RecursionError):
+        # Also accept conventional option labels and unquoted point lists.
+        return bool(re.fullmatch(r"[A-Z]|\[\s*[A-Za-z0-9]+(?:\s*,\s*[A-Za-z0-9]+)*\s*\]", text))
+
+
+def _unresolved_candidate(candidate: str, method: str) -> ParseResult:
+    if _is_answer_literal(candidate):
+        return ParseResult(answer=candidate, method=method, extracted_illegal_value=True,
+                           error="illegal_explicit_answer")
+    # A phrase such as "so I should check the door" is not a concrete value.
+    return ParseResult(method=method, error="unresolved_answer_phrase")
 
 
 def parse_answer(
